@@ -68,10 +68,10 @@ class Select(qis.QuantumCircuit):
         anc2 = qis.QuantumRegister(1, name='anc2')
         self.add_register(ell, anc1, anc2, position)
 
-        self.append(CyclicAdd(num_spatial_points).control(num_ctrl_qubits=2, ctrl_state='00'), [*ell, *position])
-        self.append(CyclicAdd(num_spatial_points).inverse().control(num_ctrl_qubits=2, ctrl_state='01'), [*ell, *position])
-        self.append(BoundaryFlip(num_spatial_points).control(num_ctrl_qubits=2, ctrl_state='10'), [*ell, anc1, anc2, *position])
-        self.append(Potential(num_spatial_points, potential_values_table).control(num_ctrl_qubits=2, ctrl_state='11'), [*ell, anc2, *position])
+        self.append(CyclicAdd(num_spatial_points).to_gate().control(num_ctrl_qubits=2, ctrl_state='00'), [*ell, *position])
+        self.append(CyclicAdd(num_spatial_points).inverse().to_gate().control(num_ctrl_qubits=2, ctrl_state='01'), [*ell, *position])
+        self.append(BoundaryFlip(num_spatial_points).to_gate().control(num_ctrl_qubits=2, ctrl_state='10'), [*ell, anc1, anc2, *position])
+        self.append(Potential(num_spatial_points, potential_values_table).to_gate().control(num_ctrl_qubits=2, ctrl_state='11'), [*ell, anc2, *position])
 
 
 class Prep(qis.QuantumCircuit):
@@ -103,13 +103,64 @@ class HamiltonianBlockEncode(qis.QuantumCircuit):
         anc2 = qis.QuantumRegister(1, name='anc2')
         self.add_register(ell, anc1, anc2, position)
     
-        self.append(Prep(alpha_V, reduced_mass, lattice_spacing), [*ell])
-        self.append(Select(num_spatial_points, normalized_potential_values), [*ell, anc1, anc2, *position])
-        self.append(Prep(alpha_V, reduced_mass, lattice_spacing).inverse(), [*ell])
+        self.append(Prep(alpha_V, reduced_mass, lattice_spacing).to_gate(), [*ell])
+        self.append(Select(num_spatial_points, normalized_potential_values).to_gate(), [*ell, anc1, anc2, *position])
+        self.append(Prep(alpha_V, reduced_mass, lattice_spacing).inverse().to_gate(), [*ell])
 
 
 def nuclear_potential(x, V0, R, A):
     return - V0 / (1 + np.exp((x-R)/A))
+
+
+class Projector(qis.QuantumCircuit):
+    def __init__(self, num_spatial_points, angle):
+        super().__init__()
+        ell = qis.QuantumRegister(2, name='ell')
+        pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
+        position = qis.QuantumRegister(pos_reg_size, name='pos')
+        anc1 = qis.QuantumRegister(1, name='anc1')
+        anc2 = qis.QuantumRegister(1, name='anc2')
+        total_num_qubits = ell.size + anc1.size + anc2.size + position.size
+        print(total_num_qubits)
+        anc3  =qis.QuantumRegister(1, name='anc3')
+        self.add_register(anc3, ell, anc1, anc2, position)
+
+        self.mcx([*ell, anc1, anc2, *position], anc3, ctrl_state='0'*total_num_qubits)
+        self.rz(2 * angle, anc3)
+        self.mcx([*ell, anc1, anc2, *position], anc3, ctrl_state='0'*total_num_qubits)
+
+
+class HamiltonianSimulation(qis.QuantumCircuit):
+    def __init__(self, num_spatial_points, angles, potential_values_table, reduced_mass, lattice_spacing):
+        super().__init__()
+        ell = qis.QuantumRegister(2, name='ell')
+        pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
+        position = qis.QuantumRegister(pos_reg_size, name='pos')
+        anc1 = qis.QuantumRegister(1, name='anc1')
+        anc2 = qis.QuantumRegister(1, name='anc2')
+        # total_num_qubits = ell.size + anc1.size + anc2.size + position.size
+        anc3  =qis.QuantumRegister(1, name='anc3')
+        self.add_register(anc3, ell, anc1, anc2, position)
+
+        d = len(angles)
+
+        U = HamiltonianBlockEncode(num_spatial_points, potential_values_table, reduced_mass, lattice_spacing)
+        if d % 2 == 0: # even d
+            for i in range(d//2):
+                self.append(U.to_gate(), [*ell, anc1, anc2, *position])
+                self.append(Projector(num_spatial_points, angles[2*i]), [anc3, *ell, anc1, anc2, *position])
+                self.append(U.inverse().to_gate(), [*ell, anc1, anc2, *position])
+                self.append(Projector(num_spatial_points, angles[2*i-1]), [anc3, *ell, anc1, anc2, *position])
+            pass
+        else:                   # odd d
+            for i in range((d-1)//2):
+                self.append(U.to_gate(), [*ell, anc1, anc2, *position])
+                self.append(Projector(num_spatial_points, angles[2*i]), [anc3, *ell, anc1, anc2, *position])
+                self.append(U.inverse().to_gate(), [*ell, anc1, anc2, *position])
+                self.append(Projector(num_spatial_points, angles[2*i-1]), [anc3, *ell, anc1, anc2, *position])
+            self.append(U.to_gate(), [*ell, anc1, anc2, *position])
+            self.append(Projector(num_spatial_points, angles[0]), [anc3, *ell, anc1, anc2, *position])            
+            pass
 
     
 if __name__ == '__main__':
@@ -120,6 +171,8 @@ if __name__ == '__main__':
     # x = Select(4, np.linspace(0, 1, 4))
     # x = Prep(np.linspace(0.1, 1, 4), 100, 0.1)
     # arr = Operator(x).to_matrix()
-    x = HamiltonianBlockEncode(4, np.linspace(0.1, 1, 4), 100, 0.1)
+    # x = HamiltonianBlockEncode(4, np.linspace(0.1, 1, 4), 100, 0.1)
+    # x = Projector(4, 0.1)
+    x = HamiltonianSimulation(4, np.linspace(0.1, 1, 5), np.linspace(0.1, 1, 4), 100, 0.1)
     print(x)
     # print(np.round(np.real(arr), 8))
