@@ -1,6 +1,7 @@
 import numpy as np
 import qiskit as qis
 from qiskit.circuit.library import RYGate
+from qiskit.quantum_info import Operator
 
 
 class EndFlipMini(qis.QuantumCircuit):
@@ -50,7 +51,7 @@ class Potential(qis.QuantumCircuit):
         pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
         position = qis.QuantumRegister(pos_reg_size, name='pos')
         self.add_register(anc2, position)
-    
+
         for x in range(num_spatial_points):
             bs = np.binary_repr(x, width=pos_reg_size)
             angle = 2 * np.arccos(potential_values_table[x])
@@ -71,12 +72,54 @@ class Select(qis.QuantumCircuit):
         self.append(CyclicAdd(num_spatial_points).inverse().control(num_ctrl_qubits=2, ctrl_state='01'), [*ell, *position])
         self.append(BoundaryFlip(num_spatial_points).control(num_ctrl_qubits=2, ctrl_state='10'), [*ell, anc1, anc2, *position])
         self.append(Potential(num_spatial_points, potential_values_table).control(num_ctrl_qubits=2, ctrl_state='11'), [*ell, anc2, *position])
-        
-        
+
+
+class Prep(qis.QuantumCircuit):
+    def __init__(self, alpha_V, reduced_mass, lattice_spacing):
+        super().__init__()
+        ell = qis.QuantumRegister(2, name='ell')
+        self.add_register(ell)
+
+        tau = 1/(2 * reduced_mass * lattice_spacing**2)
+        c0 = 2*tau
+        c1 = 3*tau + alpha_V
+        lam = c0 + c1
+        self.ry(2 * np.arccos(np.sqrt(c0 / lam)), ell[1])
+        self.ch(ell[1], ell[0], ctrl_state='0')
+        self.cry(2 * np.arccos(np.sqrt(3*tau / c1)), ell[1], ell[0])
+
+
+class HamiltonianBlockEncode(qis.QuantumCircuit):
+    def __init__(self, num_spatial_points, potential_values_table, reduced_mass, lattice_spacing):
+        super().__init__()
+        eps = 0.01
+        alpha_V = np.max(potential_values_table) + eps
+        normalized_potential_values = potential_values_table / alpha_V
+
+        ell = qis.QuantumRegister(2, name='ell')
+        pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
+        position = qis.QuantumRegister(pos_reg_size, name='pos')
+        anc1 = qis.QuantumRegister(1, name='anc1')
+        anc2 = qis.QuantumRegister(1, name='anc2')
+        self.add_register(ell, anc1, anc2, position)
+    
+        self.append(Prep(alpha_V, reduced_mass, lattice_spacing), [*ell])
+        self.append(Select(num_spatial_points, normalized_potential_values), [*ell, anc1, anc2, *position])
+        self.append(Prep(alpha_V, reduced_mass, lattice_spacing).inverse(), [*ell])
+
+
+def nuclear_potential(x, V0, R, A):
+    return - V0 / (1 + np.exp((x-R)/A))
+
+    
 if __name__ == '__main__':
     # x = EndFlipMini(4)
     # x = BoundaryFlip(4)
-    # x = CyclicAdd(8)
-    # x = Potential(4, np.linspace(0, 1, 4))
-    x = Select(4, np.linspace(0, 1, 4))
-    print(x.decompose())
+    # x = CyclicAdd(4)
+    # x = Potential(4, np.linspace(0.1, 1, 4))
+    # x = Select(4, np.linspace(0, 1, 4))
+    # x = Prep(np.linspace(0.1, 1, 4), 100, 0.1)
+    # arr = Operator(x).to_matrix()
+    x = HamiltonianBlockEncode(4, np.linspace(0.1, 1, 4), 100, 0.1)
+    print(x)
+    # print(np.round(np.real(arr), 8))
