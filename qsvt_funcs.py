@@ -19,8 +19,8 @@ import matplotlib.pyplot as plt
 # pauli z matrix
 sz = np.array([[1, 0],
                [0, -1]])
-T = 1
-Q = 10
+# T = 2
+# Q = 10
 # NN = 50
 # MM = int(np.ceil((NN+1) / 2))
 # cheby_zeros = np.random.random(size=MM)*(1-0.23611111) + 0.23611111
@@ -273,7 +273,7 @@ def output_mat(x, params, d):
     return one_mat
 
 
-def phase_find(d, test):
+def phase_find(d, test, T):
     xxx = np.linspace(-1, 1, 1000)
     f, ax = plt.subplots()
     ax.plot(xxx, np.real(np.exp(-1j * xxx * T)))
@@ -664,7 +664,7 @@ if __name__ == "__main__":
     # ua = bef.BlockEncodeFreeScalar(2, 2)
     # test = QuantumSignalProcess(ua, range(2), 2, 2)
     # print(test)
-    phase_find(Q)
+    phase_find(10, test, 2)
     print(real_polynomial_approximation(0.1, 1, 11))
     print(odd_polynomial_approximation(0.1, 1, 11))
     print(np.exp(-1j * 0.1))

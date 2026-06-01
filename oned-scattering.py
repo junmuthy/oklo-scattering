@@ -209,13 +209,13 @@ if __name__ == '__main__':
     # arr = Operator(x).to_matrix()
     # x = HamiltonianBlockEncode(4, np.linspace(0.1, 1, 4), 100, 0.1)
     # x = Projector(4, 0.1)
-    T = 1
-    d = 6
+    T = 10
+    d = 14
     arr = qsvt.real_part(T, d)
     def poly(x):
         return chebval(x, arr)
-    angles = qsvt.phase_find(d, poly)
+    angles = qsvt.phase_find(d, poly, T)
     print(angles)
-    x = HamiltonianSimulation(4, angles, np.linspace(0.1, 1, 4), 100, 0.1)
-    print(x)
+    # x = HamiltonianSimulation(4, angles, np.linspace(0.1, 1, 4), 100, 0.1)
+    # print(x)
     # print(np.round(np.real(arr), 8))
