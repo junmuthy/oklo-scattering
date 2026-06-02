@@ -210,8 +210,9 @@ if __name__ == '__main__':
     # x = HamiltonianBlockEncode(4, np.linspace(0.1, 1, 4), 100, 0.1)
     # x = Projector(4, 0.1)
     T = 10
-    d = 14
-    arr = qsvt.real_part(T, d)
+    d = 15
+    # arr = qsvt.real_part(T, d)
+    arr = qsvt.imaginary_part(T, d)
     def poly(x):
         return chebval(x, arr)
     angles = qsvt.phase_find(d, poly, T)

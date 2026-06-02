@@ -32,7 +32,7 @@ def real_part(t, Q):
     even_part[::2] = [jv(0, t)] + [2 * (-1)**(k // 2) * jv(k, t) for k in range(2, Q+1, 2)]
     return even_part
 
-def odd_part(t, Q):
+def imaginary_part(t, Q):
     odd_part = np.zeros(shape=(Q+1,))
     odd_part[1::2] = [-2 * (-1)**((k-1) // 2) * jv(k, t) for k in range(1, Q+1, 2)]
     return odd_part
@@ -41,7 +41,7 @@ def real_polynomial_approximation(lam, t, Q):
     return chebval(lam, real_part(t, Q))
 
 def odd_polynomial_approximation(lam, t, Q):
-    return chebval(lam, odd_part(t, Q))
+    return chebval(lam, imaginary_part(t, Q))
 
 def test(x):
     arr = real_part(T, Q)
@@ -276,8 +276,10 @@ def output_mat(x, params, d):
 def phase_find(d, test, T):
     xxx = np.linspace(-1, 1, 1000)
     f, ax = plt.subplots()
-    ax.plot(xxx, np.real(np.exp(-1j * xxx * T)))
-    ax.plot(xxx, test(xxx))
+    ax.plot(xxx, np.imag(np.exp(-1j * xxx * T)), label=(r"imag $e^{i \theta}$"))
+    ax.plot(xxx, np.real(np.exp(-1j * xxx * T)), label=(r"real $e^{i \theta}$"))
+    ax.plot(xxx, test(xxx), label=(r"polynomial approximation"))
+    ax.legend(loc=0)
     plt.show()
     # exit()
     djtil = int(np.ceil((d+1) / 2))
@@ -287,24 +289,28 @@ def phase_find(d, test, T):
     print(params0)
 
     if (d % 2) == 1:
+        print("odd polynomial")
         hess_inv = 0.5*np.eye(len(params0))
         out = minimize(min_func, params0, args=(test, d),
                        method='BFGS', jac=grad,
-                       options={'gtol': 1e-24, 'hess_inv0': hess_inv})
+                       options={'gtol': 1e-24, 'hess_inv0': hess_inv, 'maxiter':10000})
         print(out)
         phis = np.array(list(out.x) + list(out.x)[::-1])
     else:
+        print("even polynomial")
         hess_inv = 0.5 * np.ones(len(params0))
         hess_inv[-1] = 1
         hess_inv = np.diag(hess_inv)
         out = minimize(min_func, params0, args=(test, d),
                        method='BFGS', jac=grad,
-                       options={'gtol': 1e-24, 'hess_inv0': hess_inv})
+                       options={'gtol': 1e-24, 'hess_inv0': hess_inv, 'maxiter':10000})
         print(out)
         phis = np.array(list(out.x) + list(out.x)[::-1][1:])
     f, ax = plt.subplots()
-    ax.plot(xxx, [np.real(output_mat(x, out.x, d))[0,0] for x in xxx])
-    ax.plot(xxx, np.real(np.exp(-1j * xxx * T)))
+    ax.plot(xxx, np.imag(np.exp(-1j * xxx * T)), label=(r"imag $e^{i \theta}$"))
+    ax.plot(xxx, np.real(np.exp(-1j * xxx * T)), label=(r"real $e^{i \theta}$"))
+    ax.plot(xxx, [np.real(output_mat(x, out.x, d))[0,0] for x in xxx], label=('qsvt polynomial'))
+    ax.legend(loc=0)
     plt.show()
     return phis
 
