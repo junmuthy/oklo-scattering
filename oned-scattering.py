@@ -1,6 +1,7 @@
 import numpy as np
 from numpy.polynomial.chebyshev import chebval
 import qiskit as qis
+from qiskit import circuit
 from qiskit.circuit.library import RYGate
 from qiskit.quantum_info import Operator
 import qsvt_funcs as qsvt
@@ -63,7 +64,7 @@ class Potential(qis.QuantumCircuit):
 
 
 class Select(qis.QuantumCircuit):
-    def __init__(self, num_spatial_points, potential_values_table):
+    def __init__(self, num_spatial_points, potential_values_table, free=False):
         super().__init__()
         ell = qis.QuantumRegister(2, name='ell')
         pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
@@ -75,7 +76,8 @@ class Select(qis.QuantumCircuit):
         self.append(CyclicAdd(num_spatial_points).to_gate().control(num_ctrl_qubits=2, ctrl_state='00'), [*ell, *position])
         self.append(CyclicAdd(num_spatial_points).inverse().to_gate().control(num_ctrl_qubits=2, ctrl_state='01'), [*ell, *position])
         self.append(BoundaryFlip(num_spatial_points).to_gate().control(num_ctrl_qubits=2, ctrl_state='10'), [*ell, anc1, anc2, *position])
-        self.append(Potential(num_spatial_points, potential_values_table).to_gate().control(num_ctrl_qubits=2, ctrl_state='11'), [*ell, anc2, *position])
+        if not free:
+            self.append(Potential(num_spatial_points, potential_values_table).to_gate().control(num_ctrl_qubits=2, ctrl_state='11'), [*ell, anc2, *position])
         self.x(ell[1])
         self.z(ell[1])
         self.x(ell[1])
@@ -83,23 +85,31 @@ class Select(qis.QuantumCircuit):
 
 
 class Prep(qis.QuantumCircuit):
-    def __init__(self, alpha_V, reduced_mass, lattice_spacing):
+    def __init__(self, alpha_V, reduced_mass, lattice_spacing, free=False):
         super().__init__()
         ell = qis.QuantumRegister(2, name='ell')
         self.add_register(ell)
 
         tau = 1/(2 * reduced_mass * lattice_spacing**2)
-        c0 = 2*tau
-        c1 = 3*tau + alpha_V
-        lam = c0 + c1
-        print(tau, c0, c1, lam, alpha_V)
-        self.ry(2 * np.arccos(np.sqrt(c0 / lam)), ell[1])
-        self.ch(ell[1], ell[0], ctrl_state='0')
-        self.cry(2 * np.arccos(np.sqrt(3*tau / c1)), ell[1], ell[0])
+        if not free:
+            c0 = 2*tau
+            c1 = 3*tau + alpha_V
+            lam = c0 + c1
+            # print(tau, c0, c1, lam, alpha_V)
+            self.ry(2 * np.arccos(np.sqrt(c0 / lam)), ell[1])
+            self.ch(ell[1], ell[0], ctrl_state='0')
+            self.cry(2 * np.arccos(np.sqrt(3*tau / c1)), ell[1], ell[0])
+        else:
+            c0 = 2*tau
+            c1 = 3*tau
+            lam = c0 + c1
+            self.ry(2 * np.arccos(np.sqrt(c0 / lam)), ell[1])
+            self.ch(ell[1], ell[0], ctrl_state='0')
+            
 
 
 class HamiltonianBlockEncode(qis.QuantumCircuit):
-    def __init__(self, num_spatial_points, potential_values_table, reduced_mass, lattice_spacing):
+    def __init__(self, num_spatial_points, potential_values_table, reduced_mass, lattice_spacing, free=False):
         super().__init__()
         eps = 0.01
         alpha_V = np.max(np.abs(potential_values_table)) + eps
@@ -123,128 +133,52 @@ def nuclear_potential(x, V0, R, A):
     return - V0 / (1 + np.exp((x-R)/A))
 
 
-class Projector(qis.QuantumCircuit):
-    def __init__(self, num_spatial_points, angle):
+class InitialState(qis.QuantumCircuit):
+    def __init__(self, volume, k0, rc, sigma):
         super().__init__()
-        ell = qis.QuantumRegister(2, name='ell')
-        pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
-        position = qis.QuantumRegister(pos_reg_size, name='pos')
-        anc1 = qis.QuantumRegister(1, name='anc1')
-        anc2 = qis.QuantumRegister(1, name='anc2')
-        total_num_qubits = ell.size + anc1.size + anc2.size + position.size
-        # print(total_num_qubits)
-        anc3  =qis.QuantumRegister(1, name='anc3')
-        self.add_register(anc3, ell, anc1, anc2, position)
-
-        self.mcx([*ell, anc1, anc2, *position], anc3, ctrl_state='0'*total_num_qubits)
-        self.rz(2 * angle, anc3)
-        self.mcx([*ell, anc1, anc2, *position], anc3, ctrl_state='0'*total_num_qubits)
-
-
-class HamiltonianSimulation(qis.QuantumCircuit):
-    def __init__(self, num_spatial_points, phis, potential_values_table, reduced_mass, lattice_spacing):
-        super().__init__()
-        ell = qis.QuantumRegister(2, name='ell')
-        pos_reg_size = int(np.rint(np.log2(num_spatial_points)))
-        position = qis.QuantumRegister(pos_reg_size, name='pos')
-        anc1 = qis.QuantumRegister(1, name='anc1')
-        anc2 = qis.QuantumRegister(1, name='anc2')
-        # total_num_qubits = ell.size + anc1.size + anc2.size + position.size
-        anc3  =qis.QuantumRegister(1, name='anc3')
-        self.add_register(anc3, ell, anc1, anc2, position)
-
-        UA = HamiltonianBlockEncode(num_spatial_points, potential_values_table, reduced_mass, lattice_spacing)
-        # if d % 2 == 0: # even d
-        #     for i in range(d//2):
-        #         self.append(U.to_gate(), [*ell, anc1, anc2, *position])
-        #         self.append(Projector(num_spatial_points, angles[2*i]), [anc3, *ell, anc1, anc2, *position])
-        #         self.append(U.inverse().to_gate(), [*ell, anc1, anc2, *position])
-        #         self.append(Projector(num_spatial_points, angles[2*i-1]), [anc3, *ell, anc1, anc2, *position])
-        # else:                   # odd d
-        #     for i in range((d-1)//2):
-        #         self.append(U.to_gate(), [*ell, anc1, anc2, *position])
-        #         self.append(Projector(num_spatial_points, angles[2*i]), [anc3, *ell, anc1, anc2, *position])
-        #         self.append(U.inverse().to_gate(), [*ell, anc1, anc2, *position])
-        #         self.append(Projector(num_spatial_points, angles[2*i-1]), [anc3, *ell, anc1, anc2, *position])
-        #     self.append(U.to_gate(), [*ell, anc1, anc2, *position])
-        #     self.append(Projector(num_spatial_points, angles[0]), [anc3, *ell, anc1, anc2, *position])
-        phis[0] = phis[0] + np.pi/4
-        phis[-1] = phis[-1] + np.pi/4
-        phis[1:-1] = phis[1:-1] + np.pi/2
-        phi_flip = phis[::-1]
-        self.h(anc3)
-        if len(phi_flip) % 2 == 0:
-            # print("even number of phases, d should be odd")
-            for i in range(len(phi_flip)//2-1):
-                # print(2*i, 2*i+1, len(phi_flip))
-                self.append(Projector(num_spatial_points, phi_flip[2*i]), [anc3, *ell, anc1, anc2, *position])
-                # self.z(anc3)
-                self.append(UA, [*ell, anc1, anc2, *position])
-                self.append(Projector(num_spatial_points, phi_flip[2*i+1]), [anc3, *ell, anc1, anc2, *position])
-                # self.z(anc3)
-                self.append(UA, [*ell, anc1, anc2, *position])
-            self.append(Projector(num_spatial_points, phi_flip[-2]), [anc3, *ell, anc1, anc2, *position])
-            # self.z(anc3)
-            self.append(UA, [*ell, anc1, anc2, *position])
-            self.append(Projector(num_spatial_points, phi_flip[-1]), [anc3, *ell, anc1, anc2, *position])
-        else:
-            # print("odd number of phases, d should be even")
-            for i in range((len(phi_flip)-1)//2):
-                # print(2*i, 2*i+1, len(phi_flip))
-            #     self.compose(UA, inplace=True)
-            #     self.compose(Uproj(phi_flip[2*i], nsys, dim), inplace=True)
-            #     self.compose(UA.inverse(), inplace=True)
-            #     self.compose(Uproj(phi_flip[2*i+1], nsys, dim), inplace=True)
-            # self.compose(UA, inplace=True)
-            # self.compose(Uproj(phi_flip[-1], nsys, dim), inplace=True)
-                self.append(UA, [*ell, anc1, anc2, *position])
-                self.append(Projector(num_spatial_points, phi_flip[2*i]), [anc3, *ell, anc1, anc2, *position])
-                # self.z(anc3)
-                self.append(UA.inverse(), [*ell, anc1, anc2, *position])
-                self.append(Projector(num_spatial_points, phi_flip[2*i+1]), [anc3, *ell, anc1, anc2, *position])
-                # self.z(anc3)
-            self.append(UA, [*ell, anc1, anc2, *position])
-            self.append(Projector(num_spatial_points, phi_flip[-1]), [anc3, *ell, anc1, anc2, *position])
-        self.h(anc3)
-
+        pass
 
     
 if __name__ == '__main__':
-    # x = EndFlipMini(4)
-    # x = BoundaryFlip(4)
-    # x = CyclicAdd(4)
-    # x = Potential(4, np.linspace(0.1, 1, 4))
-    # x = Select(4, np.linspace(0, 1, 4))
-    # x = Prep(1, 100, 0.1)
-    ham = HamiltonianBlockEncode(4, -1*np.linspace(0.1, 1, 4), 100, 0.1)
-    ham_op = Operator(ham).to_matrix()
-    print(np.allclose(ham_op, ham_op.conjugate().transpose()))
-    # x = Projector(4, 0.1)
-    T = 1
+    volume = 4
+    V0, R, A = 1, 1, 1
+    potential_values = nuclear_potential(np.arange(volume), V0, R, A)
+    k0 = 1
+    rc = volume // 2
+    sigma = 1
+    T = 2
     d = 8
+    neutron_mass = 1
+    sodium_mass = 1
+    reduced_mass = neutron_mass * sodium_mass / (neutron_mass + sodium_mass)
+    lattice_spacing = 1
+
     arr = qsvt.real_part(T, d)
     # arr = qsvt.imaginary_part(T, d)
     def poly(x):
         return chebval(x, arr)
     angles = qsvt.phase_find(d, poly, T)
     print(angles)
+
+    circuit = InitialState(volume, k0, rc, sigma)
+    ham = HamiltonianBlockEncode(volume, potential_values, reduced_mass, lattice_spacing)
     qsp = qsvt.QuantumSignalProcessor()
-    qsp.build_circuit(4, ham, angles)
-    print(qsp)
-    # x = HamiltonianSimulation(4, angles, np.linspace(0.1, 1, 4), 100, 0.1)
-    # print(x)
-    arr = Operator(qsp).to_matrix()
-    # # print(np.round(np.real(arr), 8))
-    zero = np.array([1,0])
-    # # proj = np.kron(np.eye(4), zero)
-    # # print(proj.dot(arr.dot(proj.transpose())))
-    # # proj = reduce(np.kron, [np.eye(4)] + [zero]*4)
-    # # print(np.round(np.real(proj.dot(arr.dot(proj.transpose()))), 8))
-    # # proj = reduce(np.kron, [np.eye(4)] + [zero]*2)
-    # # print(np.round(np.real(proj.dot(arr.dot(proj.transpose()))), 8))
-    proj = reduce(np.kron, [np.eye(4)] + [zero]*5)
-    proj_for_ham = reduce(np.kron, [np.eye(4)] + [zero]*4)
-    print(np.round(np.real(proj.dot(arr.dot(proj.transpose()))), 8))
-    ham_proj = proj_for_ham.dot(ham_op.dot(proj_for_ham.transpose()))
-    u = expm(-1j * T * ham_proj)
-    print(np.real(u))
+    qsp.build_circuit(num_block_encoding_qubits=4, block_encoding=ham, phases=angles)
+    # print(qsp)
+
+
+    # arr = Operator(qsp).to_matrix()
+    # # # print(np.round(np.real(arr), 8))
+    # zero = np.array([1,0])
+    # # # proj = np.kron(np.eye(4), zero)
+    # # # print(proj.dot(arr.dot(proj.transpose())))
+    # # # proj = reduce(np.kron, [np.eye(4)] + [zero]*4)
+    # # # print(np.round(np.real(proj.dot(arr.dot(proj.transpose()))), 8))
+    # # # proj = reduce(np.kron, [np.eye(4)] + [zero]*2)
+    # # # print(np.round(np.real(proj.dot(arr.dot(proj.transpose()))), 8))
+    # proj = reduce(np.kron, [np.eye(4)] + [zero]*5)
+    # proj_for_ham = reduce(np.kron, [np.eye(4)] + [zero]*4)
+    # print(np.round(np.real(proj.dot(arr.dot(proj.transpose()))), 8))
+    # ham_proj = proj_for_ham.dot(ham_op.dot(proj_for_ham.transpose()))
+    # u = expm(-1j * T * ham_proj)
+    # print(np.real(u))

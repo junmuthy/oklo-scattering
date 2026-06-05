@@ -353,7 +353,6 @@ class QuantumSignalProcessor(qis.QuantumCircuit):
         block = qis.QuantumRegister(num_block_encoding_qubits, name='block')
         sys = qis.QuantumRegister(num_sys_qubits, name='sys')
         self.add_register(anc, block, sys)
-        # num_phases = len(phases)
 
         phis = np.asarray(phases[::-1]).copy()
         phis[0] = phis[0] + np.pi/4
@@ -367,25 +366,7 @@ class QuantumSignalProcessor(qis.QuantumCircuit):
             self.append(query, [*block, *sys])
             
         self.append(Projector(num_block_encoding_qubits, phis[-1]), [anc, *block])
-
-        # if (num_phases % 2 == 1):
-        #     for i in range(num_phases//2-1):
-        #         self.append(Projector(num_block_encoding_qubits, phis[2*i]), [anc, *block])
-        #         self.append(block_encoding, [*block, *sys])
-        #         self.append(Projector(num_block_encoding_qubits, phis[2*i+1]), [anc, *block])
-        #         self.append(block_encoding.inverse(), [*block, *sys])
-        #     self.append(Projector(num_block_encoding_qubits, phis[-2]), [anc, *block])
-        #     self.append(block_encoding, [*block, *sys])
-        #     self.append(Projector(num_block_encoding_qubits, phis[-1]), [anc, *block])
-        # else:
-        #     for i in range((num_phases-1)//2):
-        #         self.append(Projector(num_block_encoding_qubits, phis[2*i]), [anc, *block])
-        #         self.append(block_encoding, [*block, *sys])
-        #         self.append(Projector(num_block_encoding_qubits, phis[2*i+1]), [anc, *block])
-        #         self.append(block_encoding.inverse(), [*block, *sys])
-        #     self.append(Projector(num_block_encoding_qubits, phis[-1]), [anc, *block])
                     
-        
 
         
         
