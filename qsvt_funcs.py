@@ -5,7 +5,7 @@ from functools import reduce
 from scipy.special import jv, eval_chebyt
 from numpy.polynomial.chebyshev import chebval
 from scipy.optimize import minimize
-# import qiskit as qis
+import qiskit as qis
 # from qiskit.circuit.library import XGate
 # from qiskit.quantum_info import Operator
 # from itertools import product
@@ -28,24 +28,30 @@ sz = np.array([[1, 0],
 # cheby_zeros = np.array(list(np.random.random(size=MM)*(1-0.23611111) + 0.23611111) + list(-1 * (np.random.random(size=MM)*(1-0.23611111) + 0.23611111)))
 
 def real_part(t, Q):
+    """
+    The coefficients of the real part of the Jacobi anger expansion for exp(-i lam t).
+    """
     even_part = np.zeros(shape=(Q+1,))
     even_part[::2] = [jv(0, t)] + [2 * (-1)**(k // 2) * jv(k, t) for k in range(2, Q+1, 2)]
     return even_part
 
 def imaginary_part(t, Q):
+    """
+    The coefficients of the imaginary part of the Jacobi anger expansion for exp(-i lam t).
+    """
     odd_part = np.zeros(shape=(Q+1,))
     odd_part[1::2] = [-2 * (-1)**((k-1) // 2) * jv(k, t) for k in range(1, Q+1, 2)]
     return odd_part
 
-def real_polynomial_approximation(lam, t, Q):
-    return chebval(lam, real_part(t, Q))
+# def real_polynomial_approximation(lam, t, Q):
+#     return chebval(lam, real_part(t, Q))
 
-def odd_polynomial_approximation(lam, t, Q):
-    return chebval(lam, imaginary_part(t, Q))
+# def odd_polynomial_approximation(lam, t, Q):
+#     return chebval(lam, imaginary_part(t, Q))
 
-def test(x):
-    arr = real_part(T, Q)
-    return chebval(x, arr)
+# def test(x):
+#     arr = real_part(T, Q)
+#     return chebval(x, arr)
 
 def min_func(params, targ_func, d):
     """
@@ -274,6 +280,10 @@ def output_mat(x, params, d):
 
 
 def phase_find(d, test, T):
+    """
+    Used to find the phases for a given polynomial for QSP.
+    
+    """
     xxx = np.linspace(-1, 1, 1000)
     f, ax = plt.subplots()
     ax.plot(xxx, np.imag(np.exp(-1j * xxx * T)), label=(r"imag $e^{i \theta}$"))
@@ -313,6 +323,75 @@ def phase_find(d, test, T):
     ax.legend(loc=0)
     plt.show()
     return phis
+
+
+class Projector(qis.QuantumCircuit):
+    def __init__(self, num_block_encoding_qubits, angle):
+        super().__init__()
+        anc = qis.QuantumRegister(1, name='anc')
+        block = qis.QuantumRegister(num_block_encoding_qubits, name='block')
+        self.add_register(anc, block)
+
+        self.mcx([*block], anc, ctrl_state='0'*num_block_encoding_qubits)
+        self.rz(2 * angle, anc)
+        self.mcx([*block], anc, ctrl_state='0'*num_block_encoding_qubits)
+
+
+
+class QuantumSignalProcessor(qis.QuantumCircuit):
+    def __init__(self,):
+        super().__init__()
+        pass
+
+    def build_circuit(self, num_block_encoding_qubits: int,
+                      block_encoding: qis.QuantumCircuit,
+                      phases: np.ndarray):
+        num_total_block_encoding_qubits = block_encoding.num_qubits
+        assert num_total_block_encoding_qubits >= num_block_encoding_qubits
+        num_sys_qubits = num_total_block_encoding_qubits - num_block_encoding_qubits
+        anc = qis.QuantumRegister(1, name='anc')
+        block = qis.QuantumRegister(num_block_encoding_qubits, name='block')
+        sys = qis.QuantumRegister(num_sys_qubits, name='sys')
+        self.add_register(anc, block, sys)
+        # num_phases = len(phases)
+
+        phis = np.asarray(phases[::-1]).copy()
+        phis[0] = phis[0] + np.pi/4
+        phis[-1] = phis[-1] + np.pi/4
+        phis[1:-1] = phis[1:-1] + np.pi/2
+
+        for j, phi in enumerate(phis[:-1]):
+            self.append(Projector(num_block_encoding_qubits, phi), [anc, *block])
+            
+            query = block_encoding if (j % 2 == 0) else block_encoding.inverse()
+            self.append(query, [*block, *sys])
+            
+        self.append(Projector(num_block_encoding_qubits, phis[-1]), [anc, *block])
+
+        # if (num_phases % 2 == 1):
+        #     for i in range(num_phases//2-1):
+        #         self.append(Projector(num_block_encoding_qubits, phis[2*i]), [anc, *block])
+        #         self.append(block_encoding, [*block, *sys])
+        #         self.append(Projector(num_block_encoding_qubits, phis[2*i+1]), [anc, *block])
+        #         self.append(block_encoding.inverse(), [*block, *sys])
+        #     self.append(Projector(num_block_encoding_qubits, phis[-2]), [anc, *block])
+        #     self.append(block_encoding, [*block, *sys])
+        #     self.append(Projector(num_block_encoding_qubits, phis[-1]), [anc, *block])
+        # else:
+        #     for i in range((num_phases-1)//2):
+        #         self.append(Projector(num_block_encoding_qubits, phis[2*i]), [anc, *block])
+        #         self.append(block_encoding, [*block, *sys])
+        #         self.append(Projector(num_block_encoding_qubits, phis[2*i+1]), [anc, *block])
+        #         self.append(block_encoding.inverse(), [*block, *sys])
+        #     self.append(Projector(num_block_encoding_qubits, phis[-1]), [anc, *block])
+                    
+        
+
+        
+        
+        
+
+
 
 # class Uproj(qis.QuantumCircuit):
 #     def __init__(self, angle, nsys, dim):
