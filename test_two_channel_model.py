@@ -42,3 +42,37 @@ def test_coulomb_contribution_to_zz_bonds(rung):
 def test_short_bottom_profile():
     with pytest.raises(ValueError, match="per bond or per site"):
         OneD_Two_Channel(4).rung_hamiltonian(1, [1, 2, 3], rung="bottom", V=[1, 2])
+
+
+@pytest.mark.parametrize("rung", ["top", "bottom"])
+@pytest.mark.parametrize("which", ["spin-wave", "wavepacket"])
+def test_single_excitation_circuit_uses_selected_rung(rung, which):
+    model = OneD_Two_Channel(4)
+
+    circuit = model.Single_excitation_circuit_decomposed(which=which, rung=rung)
+
+    expected_sites = model.top_row if rung == "top" else model.bottom_row
+    assert circuit.all_qubits() == set(expected_sites)
+
+
+def test_wavepacket_default_is_centered_on_leftmost_site():
+    model = OneD_Two_Channel(5)
+    circuit = model.Single_excitation_circuit_decomposed(which="wavepacket")
+    state = cirq.final_state_vector(
+        circuit, qubit_order=model.top_row, dtype=np.complex128
+    )
+    basis_probabilities = np.abs(state) ** 2
+    site_probabilities = np.array([
+        sum(
+            probability
+            for basis, probability in enumerate(basis_probabilities)
+            if (basis >> (model.n - 1 - site)) & 1
+        )
+        for site in range(model.n)
+    ])
+
+    positions = np.arange(model.n)
+    gaussian_weights = np.exp(-(positions / 0.5) ** 2)
+    expected_probabilities = gaussian_weights / gaussian_weights.sum()
+
+    np.testing.assert_allclose(site_probabilities, expected_probabilities, atol=1e-8)

@@ -11,11 +11,13 @@ class OneD_Two_Channel:
     inside its boundaries. Both rows share the same site coordinates.
     """
 
-    def __init__(self, n: int, a: float = 1.0) -> None:
+    def __init__(self, n: int, a: float = 1.0, sigma: float = 0.5, r0: float = 0) -> None:
         if not np.isfinite(a) or a <= 0:
             raise ValueError("a must be finite and positive")
         self.n = n
         self.a = a
+        self.sigma = sigma
+        self.r0 = r0
         self.site_coordinates = (np.arange(n) - (n - 1) / 2) * a
         self.top_row = tuple(cirq.GridQubit(0, col) for col in range(n))
         self.bottom_row = tuple(cirq.GridQubit(1, col) for col in range(n))
@@ -90,38 +92,62 @@ class OneD_Two_Channel:
         return hamiltonian
 
     @staticmethod
-    def _controlled_rotation(b, k, control, target) -> cirq.Operation:
-        off_diagonal = np.exp(1j * k) * np.sqrt(1 - b**2)
-        gate = cirq.MatrixGate(np.array([[b, -off_diagonal], [off_diagonal.conjugate(), b]]))
-        return gate.on(target).controlled_by(control)
+    # code to break down the CG matrix into elementary gates
+    def decomposed_cg_matrix(a, theta, sites, n):
+        if not -1 <= a <= 1:
+            raise ValueError("a must be in [-1, 1]")
+        if n < 0 or n + 1 >= len(sites):
+            raise IndexError("n must identify a control qubit with a following target qubit")
 
-    def spin_wave_circuit(self, k, *, rung) -> cirq.Circuit:
-        """Prepare the notebook spin wave on the selected row, in qubit order."""
-        sites = self._select_qubits(rung)
-        circuit = cirq.Circuit(cirq.X(sites[0]))
-        for i, (control, target) in enumerate(zip(sites, sites[1:])):
-            b = (-1) ** i / np.sqrt(len(sites) - i)
-            circuit.append(self._controlled_rotation(b, k, control, target))
-            circuit.append(cirq.CNOT(target, control))
-        return circuit
+        alpha = np.arccos(a)
+        phi = np.pi / 2 - theta
+        control, target = sites[n], sites[n + 1]
 
-    def G_wave_packet(self, i, k, sigma, r0, Z, *, rung) -> cirq.Operation:
-        """Return the notebook's controlled Gaussian rotation from site i to i+1."""
-        sites = self._select_qubits(rung)
-        if not 0 <= i < len(sites) - 1:
-            raise IndexError("i must index a site with a successor")
-        p = sum(np.exp(-((j - r0) ** 2) / sigma**2) for j in range(i))
-        amplitude = np.exp(-((i - r0) ** 2) / (2 * sigma**2))
-        b = (-1) ** i * amplitude / np.sqrt(Z) / np.sqrt(1 + 1e-10 - p / Z)
-        return self._controlled_rotation(b, k, sites[i], sites[i + 1])
+        # Circuits list operations in application order (rightmost matrix factor first).
+        return cirq.Circuit(
+            cirq.rz(-phi).on(target),
+            cirq.H(target),
+            cirq.CNOT(control, target),
+            cirq.rz(-alpha).on(target),
+            cirq.CNOT(control, target),
+            cirq.rz(alpha).on(target),
+            cirq.H(target),
+            cirq.rz(phi).on(target),
+        )
 
-    def gaussian_wavepacket_circuit(self, k, sigma=1.0, r0=0.0, *, rung):
-        """Prepare a Gaussian packet with unit site spacing on the selected row."""
+    def Single_excitation_circuit_decomposed(self, which='spin-wave', rung='top'):
+        """Prepare a single excitation on the selected row.
+        For a wavepacket, site positions start at zero on the leftmost qubit,
+        so the default r0=0 centers the Gaussian there.
+        """
+        a = self.a 
+        sigma = self.sigma 
+        r0 = self.r0
+
+        if which not in ['spin-wave', 'wavepacket']:
+            raise ValueError("which must be either 's,pin-wave' or 'wavepacket'")
+        if rung not in ['top', 'bottom']:
+            raise ValueError("rung must be either 'top' or 'bottom'")
         sites = self._select_qubits(rung)
-        Z = sum(np.exp(-((j - r0) ** 2) / sigma**2) for j in range(len(sites)))
-        circuit = cirq.Circuit(cirq.X(sites[0]))
-        for i in range(len(sites) - 1):
-            circuit.append(self.G_wave_packet(i, k, sigma, r0, Z, rung=rung))
-            circuit.append(cirq.CNOT(sites[i + 1], sites[i]))
-        return circuit
+        k = np.pi / len(sites)
+
+        c = cirq.Circuit(cirq.X(sites[0]))
+
+        if which == 'wavepacket':
+            positions = np.arange(len(sites)) * a
+            gaussian_weights = np.exp(-((positions - r0) / sigma) ** 2)
+            Z = gaussian_weights.sum()
+
+        for i in range(len(sites)-1):
+            if which == 'spin-wave':
+                b = (-1)**(i)/np.sqrt(len(sites)-i)
+                theta = k
+            else:
+                p = gaussian_weights[:i].sum()
+                b = (-1)**i * np.sqrt(gaussian_weights[i] / Z) / np.sqrt(1 + 1E-10 - p / Z)
+                theta = k*a
+
+            c.append(self.decomposed_cg_matrix(b, theta, sites, i))
+            c.append(cirq.CNOT(sites[i+1], sites[i]))
+        return c
     
